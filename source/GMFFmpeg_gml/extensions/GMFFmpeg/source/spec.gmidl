@@ -1,0 +1,624 @@
+[gml_api]
+module GMFFmpeg;
+
+// GMFFmpeg: video and audio files for GameMaker with FFmpeg's libraries (LGPL 2.1 or later, linked dynamically).
+//
+//  - Play a video or audio file, a URL or a buffer: decoding runs on worker threads, the sound goes to its own audio
+//    device (beside GameMaker's) and is the clock the pictures follow.
+//  - Record a surface and sound to MP4, MOV, MKV, WebM or GIF.
+//  - Read metadata, thumbnails and whole sound tracks.
+//
+// Most games only need the functions of the GMFFmpeg_Tools script on top of this one: ffmpeg_player_draw,
+// ffmpeg_player_get_surface, ffmpeg_recorder_add_surface, ffmpeg_included_file.
+//
+// Handles (players, recorders, images, clips) are integers > 0. Functions that create something return the handle or a
+// negative FFmpegError; functions that change something return a FFmpegError (Ok = 0). ffmpeg_last_error() explains
+// the last failure. Callbacks run on the game thread at the start of a later frame.
+//
+// Paths: a URL ("https://..."), an absolute path, or a relative name (looked for in the save folder, then among the
+// included files). Recordings go to the save folder unless the path is absolute. Memory files: ffmpeg_memory_file_create.
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------------------------------------------------
+
+[global, bind = typed_gml]
+enum FFmpegError : int32
+{
+    Ok = 0,
+    InvalidHandle = -1,        // not an open player / recorder / image / clip (never created, or closed)
+    InvalidArgument = -2,      // a bad value (size, offset outside the buffer, odd option...)
+    NotFound = -3,             // no such file, or the server said no
+    OpenFailed = -4,           // the file could not be opened or created
+    UnsupportedFormat = -5,    // not a media file, or a codec this build of FFmpeg does not have
+    DecodeFailed = -6,         // the file is damaged
+    EncoderUnavailable = -7,   // no encoder for that codec on this machine (e.g. H.264 on Linux without NVIDIA)
+    EncodeFailed = -8,
+    WriteFailed = -9,          // disk full, folder missing...
+    NotReady = -10,            // still opening (wait for the Opened / Started event)
+    Busy = -11,                // the recorder's queue is full: the frame was not taken
+    BufferTooSmall = -12,
+    NoVideo = -13,             // the file has no pictures
+    NoAudio = -14,             // the file has no sound, or the recorder was started without it
+    NotSeekable = -15,         // a live stream
+    Cancelled = -16,
+    AudioDeviceFailed = -17,
+    Unsupported = -18,         // not on this platform (every call on HTML5)
+    Network = -19              // the connection failed or timed out
+}
+
+[global, bind = typed_gml]
+enum FFmpegPlayerState : int32
+{
+    Closed = 0,                // not a player
+    Opening = 1,
+    Paused = 2,
+    Playing = 3,
+    Buffering = 4,             // playing, but waiting for data (network)
+    Ended = 5,                 // reached the end (no loop): ffmpeg_player_play starts again from the beginning
+    Failed = 6                 // could not be opened, or broke while playing
+}
+
+[global, bind = typed_gml]
+enum FFmpegPlayerEventType : int32
+{
+    Opened = 0,                // info is there. error AudioDeviceFailed: it plays without sound (message says why)
+    Ended = 1,
+    Looped = 2,
+    Seeked = 3,                // the new position's picture is ready (position)
+    BufferingStart = 4,
+    BufferingEnd = 5,
+    Error = 6                  // error / message; the player is Failed
+}
+
+[global, bind = typed_gml]
+enum FFmpegRecorderEventType : int32
+{
+    Started = 0,               // the file is open: encoder names are in the event
+    Finished = 1,              // the file is complete and closed
+    Cancelled = 2,             // ffmpeg_recorder_cancel: the file was deleted
+    Error = 3                  // error / message: recording stopped, the file is incomplete
+}
+
+// Decoding and encoding on the GPU's video unit
+[global, bind = typed_gml]
+enum FFmpegHardware : int32
+{
+    Auto = 0,                  // use it when it is there and fits, else the CPU
+    Off = 1,
+    Only = 2                   // recorder: fail rather than use the CPU. Player: try it for every size, then the CPU
+}
+
+[global, bind = typed_gml]
+enum FFmpegVideoCodec : int32
+{
+    Auto = 0,                  // what fits the file type: .mp4 .mov .mkv H.264 (else MPEG-4), .webm VP9, .gif GIF
+    None = 1,                  // sound only
+    H264 = 2,                  // hardware or operating system encoders only: see the docs on licences
+    HEVC = 3,                  // the same
+    AV1 = 4,                   // hardware encoders only
+    VP9 = 5,                   // software (libvpx), everywhere; can keep transparency in .webm
+    VP8 = 6,                   // software (libvpx), everywhere: faster than VP9, larger files
+    MPEG4 = 7,                 // MPEG-4 Part 2, software, everywhere: plays in VLC and most players, not in browsers
+    MJPEG = 8,
+    GIF = 9
+}
+
+[global, bind = typed_gml]
+enum FFmpegAudioCodec : int32
+{
+    Auto = 0,                  // AAC, or Opus in .webm / .ogg
+    None = 1,
+    AAC = 2,
+    Opus = 3,
+    FLAC = 4,
+    PCM = 5                    // .wav, .mov, .mkv
+}
+
+// Where a recorder takes sound from by itself (ffmpeg_recorder_add_audio / mix_audio work with all of them)
+[global, bind = typed_gml]
+enum FFmpegAudioCapture : int32
+{
+    None = 0,
+    Game = 1,                  // everything this game plays. Windows 11 / Server 2022 (build 20348) and later only
+    Microphone = 2             // the default microphone (the platform's microphone permission applies)
+}
+
+// How a picture is laid out in a buffer
+[global, bind = typed_gml]
+enum FFmpegPixelFormat : int32
+{
+    Rgba = 0,                  // 4 bytes a pixel, like buffer_get_surface
+    PackedI420 = 1,            // brightness rows, then one row of U | V halves for every 2 rows (shd_ffmpeg_yuv)
+    PackedNv12 = 2,            // the same size, with U and V alternating
+    PackedI420Alpha = 3        // PackedI420 followed by one more full plane: transparency
+}
+
+[global, bind = typed_gml]
+enum FFmpegSampleFormat : int32
+{
+    S16 = 0,                   // buffer_s16
+    F32 = 1                    // buffer_f32, -1..1
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Structs
+// ---------------------------------------------------------------------------------------------------------------------
+
+[global]
+class `[[FFmpegTag]]` prototype Object
+{
+    [field] property key : string { get; set; }       // "title", "artist", "album", "comment", "encoder"...
+    [field] property text : string { get; set; }
+}
+
+[global]
+class `[[FFmpegChapter]]` prototype Object
+{
+    [field] property title : string { get; set; }
+    [field] property start_time : real { get; set; }  // seconds
+    [field] property end_time : real { get; set; }
+}
+
+[global]
+class `[[FFmpegAudioTrack]]` prototype Object
+{
+    [field] property codec : string { get; set; }     // "aac", "opus"...
+    [field] property sample_rate : int32 { get; set; }
+    [field] property channels : int32 { get; set; }
+    [field] property bit_rate : int32 { get; set; }   // bits per second, 0 = unknown
+    [field] property language : string { get; set; }  // "eng", "" = unknown
+    [field] property title : string { get; set; }
+}
+
+// What a file holds: the Opened event, ffmpeg_player_get_info, ffmpeg_probe
+[global]
+class `[[FFmpegMediaInfo]]` prototype Object
+{
+    [field] property format : string { get; set; }            // "mov,mp4,m4a,3gp,3g2,mj2", "matroska,webm"...
+    [field] property duration : real { get; set; }            // seconds, 0 = unknown (live)
+    [field] property bit_rate : int32 { get; set; }           // the whole file, bits per second
+    [field] property seekable : bool { get; set; }
+    [field] property has_video : bool { get; set; }
+    [field] property has_audio : bool { get; set; }
+    // Pictures. width x height is what ffmpeg_player_get_surface gives: pixel shape and rotation already applied
+    [field] property width : int32 { get; set; }
+    [field] property height : int32 { get; set; }
+    [field] property coded_width : int32 { get; set; }        // as stored in the file
+    [field] property coded_height : int32 { get; set; }
+    [field] property rotation : int32 { get; set; }           // 0, 90, 180, 270 degrees clockwise (phone videos)
+    [field] property frame_rate : real { get; set; }
+    [field] property video_codec : string { get; set; }       // "h264", "vp9"...
+    [field] property video_profile : string { get; set; }
+    [field] property video_bit_rate : int32 { get; set; }
+    [field] property pixel_format : string { get; set; }      // "yuv420p"...
+    [field] property bit_depth : int32 { get; set; }
+    [field] property has_alpha : bool { get; set; }
+    [field] property is_hdr : bool { get; set; }              // HDR10 / HLG: shown without tone mapping
+    [field, type_hint = `FFmpegAudioTrack[]`]
+    property audio_tracks : gmval { get; set; }
+    [field, type_hint = `FFmpegTag[]`]
+    property tags : gmval { get; set; }
+    [field, type_hint = `FFmpegChapter[]`]
+    property chapters : gmval { get; set; }
+}
+
+// ffmpeg_player_open options: every field is optional
+[global]
+class `[[FFmpegPlayerOptions]]` prototype Object
+{
+    [field, type_hint = `bool?`]
+    property autoplay : gmval { get; set; }           // default true
+    [field, type_hint = `bool?`]
+    property loop : gmval { get; set; }               // default false
+    [field, type_hint = `real?`]
+    property volume : gmval { get; set; }             // default 1
+    [field, type_hint = `real?`]
+    property playback_rate : gmval { get; set; }      // default 1 (0.25 .. 4)
+    [field, type_hint = `real?`]
+    property start_time : gmval { get; set; }         // seconds, default 0
+    [field, type_hint = `FFmpegHardware?`]
+    property hardware : gmval { get; set; }           // default Auto
+    [field, type_hint = `bool?`]
+    property video : gmval { get; set; }              // false: ignore the pictures (music)
+    [field, type_hint = `bool?`]
+    property audio : gmval { get; set; }              // false: ignore the sound (no audio device is opened)
+    [field, type_hint = `int32?`]
+    property audio_track : gmval { get; set; }        // index into info.audio_tracks, default the file's main one
+    [field, type_hint = `int32?`]
+    property buffer_frames : gmval { get; set; }      // decoded pictures kept ready, 2 .. 32, default 4
+    [field, type_hint = `real?`]
+    property network_timeout : gmval { get; set; }    // seconds without data before a URL fails, default 15
+    [field, type_hint = `string?`]
+    property http_headers : gmval { get; set; }       // "Name: value\r\nName: value\r\n" for http(s) URLs
+}
+
+[global]
+class `[[FFmpegPlayerEvent]]` prototype Object
+{
+    [field] property player : int32 { get; set; }
+    [field, type_hint = `FFmpegPlayerEventType`]
+    property type : gmval { get; set; }
+    [field] property error : int32 { get; set; }      // FFmpegError
+    [field] property message : string { get; set; }
+    [field] property position : real { get; set; }    // seconds
+    [field, type_hint = `FFmpegMediaInfo?`]
+    property info : gmval { get; set; }               // Opened only
+}
+
+// The picture ffmpeg_player_update took (what the shader needs; GMFFmpeg_Tools uses it)
+[global]
+class `[[FFmpegFrameInfo]]` prototype Object
+{
+    [field, type_hint = `FFmpegPixelFormat`]
+    property pixel_format : gmval { get; set; }
+    [field] property width : int32 { get; set; }              // picture pixels
+    [field] property height : int32 { get; set; }
+    [field] property packed_width : int32 { get; set; }       // the rgba8 surface that takes the bytes
+    [field] property packed_height : int32 { get; set; }
+    [field] property bytes : int32 { get; set; }              // packed_width * packed_height * 4
+    [field] property rotation : int32 { get; set; }
+    [field] property time : real { get; set; }                // the picture's time in the file, seconds
+    [field] property serial : int32 { get; set; }             // counts up with every picture
+    // rgb = ((y - y_offset) * y_scale) + matrix * (uv - 0.5)
+    [field] property y_offset : real { get; set; }
+    [field] property y_scale : real { get; set; }
+    [field] property r_v : real { get; set; }
+    [field] property g_u : real { get; set; }
+    [field] property g_v : real { get; set; }
+    [field] property b_u : real { get; set; }
+}
+
+[global]
+class `[[FFmpegPlayerStats]]` prototype Object
+{
+    [field] property video_decoder : string { get; set; }     // "h264", "libdav1d", "h264_mediacodec"... "" = none
+    [field] property audio_decoder : string { get; set; }
+    [field] property hardware : string { get; set; }          // "d3d11va", "videotoolbox", "mediacodec", "cuda", "" = CPU
+    [field] property frames_decoded : int32 { get; set; }
+    [field] property frames_shown : int32 { get; set; }
+    [field] property frames_dropped : int32 { get; set; }     // too late to be shown
+    [field] property frames_queued : int32 { get; set; }
+    [field] property audio_queued : real { get; set; }        // seconds of sound ready
+    [field] property audio_underruns : int32 { get; set; }
+    [field] property sync_offset : real { get; set; }         // last picture's time minus the clock when shown, seconds
+    [field] property decode_ms : real { get; set; }           // average time to decode and prepare a picture
+}
+
+// ffmpeg_recorder_start options: every field is optional
+[global]
+class `[[FFmpegRecorderOptions]]` prototype Object
+{
+    [field, type_hint = `real?`]
+    property frame_rate : gmval { get; set; }         // default 30 (GIF: 15)
+    [field, type_hint = `FFmpegVideoCodec?`]
+    property video_codec : gmval { get; set; }        // default Auto
+    [field, type_hint = `int32?`]
+    property video_bitrate : gmval { get; set; }      // kbit/s, default from the size and frame rate
+    [field, type_hint = `int32?`]
+    property keyframe_interval : gmval { get; set; }  // frames between full pictures, default 2 seconds
+    [field, type_hint = `FFmpegHardware?`]
+    property hardware : gmval { get; set; }           // default Auto
+    [field, type_hint = `bool?`]
+    property alpha : gmval { get; set; }              // keep transparency: VP8 / VP9 in .webm, GIF. Default false
+    [field, type_hint = `FFmpegAudioCodec?`]
+    property audio_codec : gmval { get; set; }        // default Auto when there is sound, see audio
+    [field, type_hint = `bool?`]
+    property audio : gmval { get; set; }              // make a sound track. Default: true when audio_capture is set
+    [field, type_hint = `FFmpegAudioCapture?`]
+    property audio_capture : gmval { get; set; }      // default None
+    [field, type_hint = `int32?`]
+    property audio_bitrate : gmval { get; set; }      // kbit/s, default 160 (Opus 128)
+    [field, type_hint = `int32?`]
+    property sample_rate : gmval { get; set; }        // default 48000
+    [field, type_hint = `int32?`]
+    property channels : gmval { get; set; }           // 1 or 2 (default)
+    // true (default): frames get the time they arrive at, as in recording gameplay.
+    // false: every frame lasts 1 / frame_rate, however long the game took (rendering a video offline)
+    [field, type_hint = `bool?`]
+    property realtime : gmval { get; set; }
+    [field, type_hint = `int32?`]
+    property queue_frames : gmval { get; set; }       // frames waiting for the encoder at most, default 12
+    [field, type_hint = `string?`]
+    property title : gmval { get; set; }              // the file's title tag
+    [field, type_hint = `bool?`]
+    property gif_local_palettes : gmval { get; set; } // GIF: 256 colours per frame (larger file) instead of one palette
+}
+
+[global]
+class `[[FFmpegRecorderEvent]]` prototype Object
+{
+    [field] property recorder : int32 { get; set; }
+    [field, type_hint = `FFmpegRecorderEventType`]
+    property type : gmval { get; set; }
+    [field] property error : int32 { get; set; }
+    [field] property message : string { get; set; }
+    [field] property path : string { get; set; }              // the file, as an absolute path
+    [field] property video_encoder : string { get; set; }     // "h264_mf", "h264_videotoolbox", "libvpx-vp9"... "" = none
+    [field] property audio_encoder : string { get; set; }
+    [field] property hardware : bool { get; set; }            // the video encoder runs on the GPU's video unit
+    [field] property frames : int32 { get; set; }             // Finished: pictures in the file
+    [field] property duration : real { get; set; }            // Finished: seconds
+    [field] property bytes : real { get; set; }               // Finished: file size
+}
+
+[global]
+class `[[FFmpegRecorderStats]]` prototype Object
+{
+    [field] property time : real { get; set; }                // seconds recorded so far
+    [field] property frames : int32 { get; set; }             // encoded
+    [field] property frames_queued : int32 { get; set; }
+    [field] property frames_dropped : int32 { get; set; }     // the encoder could not keep up
+    [field] property bytes : real { get; set; }
+    [field] property encode_ms : real { get; set; }           // average per picture
+}
+
+[global]
+class `[[FFmpegProbeResult]]` prototype Object
+{
+    [field] property success : bool { get; set; }
+    [field] property error : int32 { get; set; }
+    [field] property message : string { get; set; }
+    [field] property path : string { get; set; }              // what you asked for
+    [field, type_hint = `FFmpegMediaInfo?`]
+    property info : gmval { get; set; }
+}
+
+[global]
+class `[[FFmpegThumbnailResult]]` prototype Object
+{
+    [field] property success : bool { get; set; }
+    [field] property error : int32 { get; set; }
+    [field] property message : string { get; set; }
+    [field] property path : string { get; set; }
+    [field] property image : int32 { get; set; }              // for ffmpeg_image_read, then ffmpeg_image_free
+    [field] property width : int32 { get; set; }
+    [field] property height : int32 { get; set; }
+    [field] property time : real { get; set; }                // the picture's time, seconds
+}
+
+[global]
+class `[[FFmpegAudioClipResult]]` prototype Object
+{
+    [field] property success : bool { get; set; }
+    [field] property error : int32 { get; set; }
+    [field] property message : string { get; set; }
+    [field] property path : string { get; set; }
+    [field] property clip : int32 { get; set; }               // for ffmpeg_audio_clip_read, then ffmpeg_audio_clip_free
+    [field] property sample_rate : int32 { get; set; }
+    [field] property channels : int32 { get; set; }
+    [field] property bytes : int32 { get; set; }              // 16-bit samples
+    [field] property duration : real { get; set; }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// General
+// ---------------------------------------------------------------------------------------------------------------------
+
+// false where the extension does not run (HTML5)
+[global, bind = typed_gml]
+function ffmpeg_is_supported() : bool;
+
+// "GMFFmpeg 1.0.0 (FFmpeg 8.1.4, windows)"
+[global, bind = typed_gml]
+function ffmpeg_get_version() : string;
+
+// FFmpeg's own licence string: "LGPL version 2.1 or later"
+[global, bind = typed_gml]
+function ffmpeg_get_license() : string;
+
+// The configure line FFmpeg was built with
+[global, bind = typed_gml]
+function ffmpeg_get_configuration() : string;
+
+// What the last call that failed said
+[global, bind = typed_gml]
+function ffmpeg_last_error() : string;
+
+// FFmpeg's own log, printed to the console: 0 nothing, 1 errors (default), 2 warnings, 3 info, 4 debug
+[global, bind = typed_gml]
+function ffmpeg_set_log_level(level : int32) : int32;
+
+// Where relative names are looked for. GMFFmpeg_Tools calls it at game start with game_save_id and working_directory
+[global, bind = typed_gml]
+function ffmpeg_set_folders(save_folder : string, included_folder : string) : int32;
+
+// Closes every player, recorder (their files are completed), image and clip. Called at game end by itself
+[global, finish_fn, bind = typed_gml]
+function ffmpeg_shutdown() : unit;
+
+// How many players, recorders, images and clips exist (for leak checks)
+[global, bind = typed_gml]
+function ffmpeg_get_open_count() : int32;
+
+// The encoder a recorder would use for a FFmpegVideoCodec ("h264_videotoolbox"), or "" when this machine has none.
+// The first call per codec opens the encoder for a moment (up to some 100 ms); the answer is remembered.
+[global, bind = typed_gml]
+function ffmpeg_find_video_encoder(codec : int32, hardware : int32) : string;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Memory files: give any function below a path to bytes in memory (Android's included files, encrypted archives,
+// http_get_file results...)
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Copies the bytes and returns a path ("memory:3/intro.mp4") every function that opens a file takes. "" on failure.
+// name helps FFmpeg guess raw formats; it may be "".
+[global, bind = typed_gml]
+function ffmpeg_memory_file_create([type_hint = buffer] buffer, offset : int32, size : int32, name : string) : string;
+
+// Forgets the bytes; players that have the file open keep theirs until they close
+[global, bind = typed_gml]
+function ffmpeg_memory_file_free(path : string) : int32;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Player
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Opens a file, URL or memory file. Returns the player at once; the file opens on a worker thread and
+// callback(FFmpegPlayerEvent) says Opened or Error, then everything else that happens. options may be undefined.
+[global, bind = typed_gml]
+function ffmpeg_player_open(path : string, [type_hint = `FFmpegPlayerOptions?`] options : gmval, callback : func) : int32;
+
+// Stops and frees it. Its callback is not called any more
+[global, bind = typed_gml]
+function ffmpeg_player_close(player : int32) : int32;
+
+// Plays; after Ended, from the beginning. Works before Opened
+[global, bind = typed_gml]
+function ffmpeg_player_play(player : int32) : int32;
+
+[global, bind = typed_gml]
+function ffmpeg_player_pause(player : int32) : int32;
+
+[global, bind = typed_gml]
+function ffmpeg_player_get_state(player : int32) : int32;
+
+// Goes to a time in seconds. accurate: the exact picture (decodes from the full picture before it, slower); otherwise
+// the nearest full picture before it. A new call replaces one still running, so it can follow a dragged slider.
+// Seeked tells when the picture is there
+[global, bind = typed_gml]
+function ffmpeg_player_seek(player : int32, seconds : real, accurate : bool) : int32;
+
+// Paused: shows the next picture
+[global, bind = typed_gml]
+function ffmpeg_player_step(player : int32) : int32;
+
+// Seconds; follows the sound
+[global, bind = typed_gml]
+function ffmpeg_player_get_position(player : int32) : real;
+
+// Seconds, 0 = unknown
+[global, bind = typed_gml]
+function ffmpeg_player_get_duration(player : int32) : real;
+
+// 0.25 .. 4; the sound keeps its pitch
+[global, bind = typed_gml]
+function ffmpeg_player_set_playback_rate(player : int32, rate : real) : int32;
+
+[global, bind = typed_gml]
+function ffmpeg_player_get_playback_rate(player : int32) : real;
+
+// Seamless: the next round is decoded before this one ends
+[global, bind = typed_gml]
+function ffmpeg_player_set_loop(player : int32, loop : bool) : int32;
+
+[global, bind = typed_gml]
+function ffmpeg_player_get_loop(player : int32) : bool;
+
+// 0 .. 4 (1 = as recorded)
+[global, bind = typed_gml]
+function ffmpeg_player_set_volume(player : int32, volume : real) : int32;
+
+[global, bind = typed_gml]
+function ffmpeg_player_get_volume(player : int32) : real;
+
+// undefined until Opened
+[global, bind = typed_gml, type_hint = `FFmpegMediaInfo?`]
+function ffmpeg_player_get_info(player : int32) : gmval;
+
+[global, bind = typed_gml, type_hint = `FFmpegPlayerStats?`]
+function ffmpeg_player_get_stats(player : int32) : gmval;
+
+// Call once per step (ffmpeg_player_get_surface does): takes the picture that is due. 0: nothing new, 1: a new picture,
+// 3: a new picture with another layout (ask ffmpeg_player_get_frame_info again). Negative: FFmpegError
+[global, bind = typed_gml]
+function ffmpeg_player_update(player : int32) : int32;
+
+[global, bind = typed_gml, type_hint = `FFmpegFrameInfo?`]
+function ffmpeg_player_get_frame_info(player : int32) : gmval;
+
+// Copies the current picture as it is (FFmpegFrameInfo.pixel_format) for buffer_set_surface. Returns the bytes written
+[global, bind = typed_gml]
+function ffmpeg_player_read_frame(player : int32, [type_hint = buffer] buffer, offset : int32) : int32;
+
+// Copies the current picture as RGBA, scaled to width x height, converted on the CPU (reading pixels in GML, saving a
+// picture). Returns the bytes written
+[global, bind = typed_gml]
+function ffmpeg_player_read_frame_rgba(player : int32, [type_hint = buffer] buffer, offset : int32, width : int32, height : int32) : int32;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Files: metadata, thumbnails, sound tracks (each runs on a worker thread and calls back exactly once)
+// ---------------------------------------------------------------------------------------------------------------------
+
+// callback(FFmpegProbeResult)
+[global, bind = typed_gml]
+function ffmpeg_probe(path : string, callback : func) : int32;
+
+// The picture at a time, no larger than max_width x max_height (its shape is kept; 0 = no limit).
+// callback(FFmpegThumbnailResult); ffmpeg_thumbnail_surface (GMFFmpeg_Tools) turns it into a surface
+[global, bind = typed_gml]
+function ffmpeg_thumbnail(path : string, seconds : real, max_width : int32, max_height : int32, callback : func) : int32;
+
+// RGBA bytes for buffer_set_surface. Returns the bytes written
+[global, bind = typed_gml]
+function ffmpeg_image_read(image : int32, [type_hint = buffer] buffer, offset : int32) : int32;
+
+[global, bind = typed_gml]
+function ffmpeg_image_free(image : int32) : int32;
+
+// Decodes a whole sound track (also a video's) to 16-bit samples, e.g. for audio_create_buffer_sound or
+// ffmpeg_recorder_mix_audio. sample_rate / channels 0 = the file's. callback(FFmpegAudioClipResult)
+[global, bind = typed_gml]
+function ffmpeg_audio_clip_load(path : string, sample_rate : int32, channels : int32, callback : func) : int32;
+
+[global, bind = typed_gml]
+function ffmpeg_audio_clip_read(clip : int32, [type_hint = buffer] buffer, offset : int32) : int32;
+
+[global, bind = typed_gml]
+function ffmpeg_audio_clip_free(clip : int32) : int32;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Recorder
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Starts a file; the extension chooses the type (.mp4 .mov .mkv .webm .gif .m4a .ogg .wav .flac). width and height are
+// the video's (0 x 0 for sound only); most codecs need even numbers, odd ones lose a pixel. options may be undefined.
+// callback(FFmpegRecorderEvent)
+[global, bind = typed_gml]
+function ffmpeg_recorder_start(path : string, width : int32, height : int32, [type_hint = `FFmpegRecorderOptions?`] options : gmval, callback : func) : int32;
+
+// Encodes what is waiting and closes the file on the worker thread: Finished follows, then the handle is gone
+[global, bind = typed_gml]
+function ffmpeg_recorder_finish(recorder : int32) : int32;
+
+// Stops and deletes the file
+[global, bind = typed_gml]
+function ffmpeg_recorder_cancel(recorder : int32) : int32;
+
+[global, bind = typed_gml]
+function ffmpeg_recorder_is_open(recorder : int32) : bool;
+
+// Realtime recording: no time passes in the file while paused
+[global, bind = typed_gml]
+function ffmpeg_recorder_set_paused(recorder : int32, paused : bool) : int32;
+
+// true when the next picture is wanted: reading a surface back from the GPU is slow, so ask first
+[global, bind = typed_gml]
+function ffmpeg_recorder_is_frame_due(recorder : int32) : bool;
+
+// The FFmpegPixelFormat ffmpeg_recorder_add_frame wants (Rgba is always accepted too)
+[global, bind = typed_gml]
+function ffmpeg_recorder_get_pixel_format(recorder : int32) : int32;
+
+// The video's real size (after rounding odd sizes)
+[global, bind = typed_gml]
+function ffmpeg_recorder_get_width(recorder : int32) : int32;
+
+[global, bind = typed_gml]
+function ffmpeg_recorder_get_height(recorder : int32) : int32;
+
+// Adds a picture of exactly the video's size (ffmpeg_recorder_add_surface does the rest). Ok, or Busy when the encoder
+// is behind: realtime recordings count it as dropped, others should try again later
+[global, bind = typed_gml]
+function ffmpeg_recorder_add_frame(recorder : int32, [type_hint = buffer] buffer, offset : int32, pixel_format : int32) : int32;
+
+// Adds sound after the last add_audio (a continuous stream you make yourself)
+[global, bind = typed_gml]
+function ffmpeg_recorder_add_audio(recorder : int32, [type_hint = buffer] buffer, offset : int32, bytes : int32, sample_format : int32, sample_rate : int32, channels : int32) : int32;
+
+// Mixes a sound in, starting now + delay seconds: call it where the game plays the same sound
+[global, bind = typed_gml]
+function ffmpeg_recorder_mix_audio(recorder : int32, [type_hint = buffer] buffer, offset : int32, bytes : int32, sample_format : int32, sample_rate : int32, channels : int32, gain : real, delay : real) : int32;
+
+[global, bind = typed_gml, type_hint = `FFmpegRecorderStats?`]
+function ffmpeg_recorder_get_stats(recorder : int32) : gmval;

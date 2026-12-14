@@ -1,0 +1,9 @@
+{
+  "$GMShader":"",
+  "%Name":"shd_ffmpeg_yuv",
+  "name":"shd_ffmpeg_yuv",
+  "parent":{"name":"GMFFmpeg","path":"folders/GMFFmpeg.yy",},
+  "resourceType":"GMShader",
+  "resourceVersion":"2.0",
+  "type":1,
+}

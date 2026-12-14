@@ -1,0 +1,10 @@
+{
+  "$GMScript":"v1",
+  "%Name":"GMFFmpeg_Tools",
+  "isCompatibility":false,
+  "isDnD":false,
+  "name":"GMFFmpeg_Tools",
+  "parent":{"name":"GMFFmpeg","path":"folders/GMFFmpeg.yy",},
+  "resourceType":"GMScript",
+  "resourceVersion":"2.0",
+}

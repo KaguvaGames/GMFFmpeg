@@ -1,0 +1,7 @@
+# build trees (CMake, Igor) and local scratch
+/build/
+**/out/
+**/output/
+*.user
+.vs/
+# FFmpeg's sources and build folders live outside the repo (~/ffbuild, see tools/ffmpeg)
