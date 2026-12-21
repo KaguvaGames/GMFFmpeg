@@ -181,6 +181,11 @@ the APK otherwise, and a device may then pick one that GameMaker's own library i
 The demo project has a video player, a "record gameplay" page and the autotests. `GMFFMPEG_TEST_URL` and
 `GMFFMPEG_TEST_MORE` (paths separated by `|`) add web addresses and large videos to the tests.
 
+## Support
+
+GMFFmpeg is free, also in games that you sell (see the licence). If it helps your game, you can support Kaguva Games
+on Ko-fi: https://ko-fi.com/kaguva. Tips pay for new extensions and test devices. They are never required.
+
 ## Licence
 
 GMFFmpeg: free to use, also in games you sell. Your game's credits must say "Uses GMFFmpeg by Kaguva Games". See [LICENSE](LICENSE).
