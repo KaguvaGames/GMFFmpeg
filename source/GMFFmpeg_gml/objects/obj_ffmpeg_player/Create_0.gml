@@ -5,7 +5,7 @@ file = "";
 error = "";
 drag = false;
 resume = false;                 // dragging the bar paused it
-volume = 0.8;
+volume = GMFFMPEG_AUTOTEST && (os_type == os_android || os_type == os_ios) ? 0 : 0.8;   // the autotest on a phone is silent
 rate = 1;
 loop = true;
 facts = false;

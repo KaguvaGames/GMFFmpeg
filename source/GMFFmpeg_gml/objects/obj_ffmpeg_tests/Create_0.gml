@@ -3,6 +3,9 @@
 /// and read back. Results: the screen, the debug output and gmffmpeg_autotest_log.txt in the save folder.
 #macro FF_LOG_FILE "gmffmpeg_autotest_log.txt"
 passed = 0; failed = 0; skipped = 0;
+// On phones the test is silent: they are shared and in people's homes. Everything still plays, at volume 0
+global.ffmpeg_test_silent = os_type == os_android || os_type == os_ios;   // called from methods bound to structs, so not an instance variable
+if (global.ffmpeg_test_silent) audio_master_gain(0);
 lines = [];
 done = false;
 index = 0;
@@ -143,7 +146,7 @@ add("wrong arguments", 5, function(_s)
     check(ffmpeg_player_get_info(999) == undefined, "info of no player");
     check(ffmpeg_player_get_surface(999) == -1, "surface of no player");
     check(!ffmpeg_player_draw(999, 0, 0), "draw of no player");
-    check(ffmpeg_player_open("no_such_file.mp4", undefined, _none) == FFmpegError.NotFound, "opening a file that is not there", ffmpeg_last_error());
+    check(ffmpeg_player_open("no_such_file.mp4", ffmpeg_test_options(), _none) == FFmpegError.NotFound, "opening a file that is not there", ffmpeg_last_error());
     check(ffmpeg_recorder_start("x.mp4", -4, 100, undefined, _none) < 0, "recorder with a negative size", ffmpeg_last_error());
     check(ffmpeg_recorder_start("x.unknown", 64, 64, undefined, _none) < 0, "recorder with an unknown file type", ffmpeg_last_error());
     check(ffmpeg_recorder_finish(999) == FFmpegError.InvalidHandle, "finish on no recorder");
@@ -226,7 +229,7 @@ add_seek_test = function(_file, _turned, _alpha, _hardware, _label)
             _s.events = [];
             _s.numbers = [60, 7, 119, 0, 31];
             _s.k = -1;
-            var _o = new FFmpegPlayerOptions();
+            var _o = ffmpeg_test_options();
             _o.autoplay = false;
             _o.hardware = hw;
             _s.player = ffmpeg_player_open(ffmpeg_included_file(file), _o, method(_s, function(_e) { array_push(events, _e); }));
@@ -299,7 +302,7 @@ add("step", 10, function(_s)
     if (_s.step == 0)
     {
         _s.step = 1;
-        var _o = new FFmpegPlayerOptions();
+        var _o = ffmpeg_test_options();
         _o.autoplay = false; _o.start_time = 1.01;
         _s.player = ffmpeg_player_open(ffmpeg_included_file("ffmpeg_test_h264.mp4"), _o, function(_e) { });
         _s.seen = [];
@@ -320,7 +323,7 @@ add("playing", 20, function(_s)
     {
         _s.step = 1;
         _s.opened = undefined; _s.ended = 0; _s.seeks = 0; _s.worst = 0; _s.samples = 0; _s.began = -1; _s.t0 = 0;
-        _s.player = ffmpeg_player_open(ffmpeg_included_file("ffmpeg_test_h264.mp4"), undefined, method(_s, function(_e)
+        _s.player = ffmpeg_player_open(ffmpeg_included_file("ffmpeg_test_h264.mp4"), ffmpeg_test_options(), method(_s, function(_e)
         {
             if (_e.type == FFmpegPlayerEventType.Opened) opened = _e;
             if (_e.type == FFmpegPlayerEventType.Ended) ended++;
@@ -352,7 +355,7 @@ add("playing", 20, function(_s)
             check(near(_t, _s.t0, 0.05), "a pause holds the position", _t - _s.t0);
             check(ffmpeg_player_set_playback_rate(_p, 2) == 0 && ffmpeg_player_get_playback_rate(_p) == 2, "rate 2");
             check(ffmpeg_player_set_playback_rate(_p, 0) == FFmpegError.InvalidArgument, "rate 0 is refused");
-            check(ffmpeg_player_set_volume(_p, 0.5) == 0 && near(ffmpeg_player_get_volume(_p), 0.5, 0.001), "volume");
+            check(ffmpeg_player_set_volume(_p, global.ffmpeg_test_silent ? 0 : 0.5) == 0 && near(ffmpeg_player_get_volume(_p), global.ffmpeg_test_silent ? 0 : 0.5, 0.001), "volume");
             _s.seeks = 0; _s.step = 4;
             ffmpeg_player_seek(_p, 1, true);
             ffmpeg_player_play(_p);
@@ -388,7 +391,7 @@ add("loop", 15, function(_s)
     if (_s.step == 0)
     {
         _s.step = 1; _s.loops = 0; _s.max_jump = 0; _s.last = -1; _s.at = 0;
-        var _o = new FFmpegPlayerOptions();
+        var _o = ffmpeg_test_options();
         _o.loop = true; _o.start_time = 3.2;
         _s.player = ffmpeg_player_open(ffmpeg_included_file("ffmpeg_test_h264.mp4"), _o, method(_s, function(_e) { if (_e.type == FFmpegPlayerEventType.Looped) loops++; }));
         check(ffmpeg_player_get_loop(_s.player), "get_loop");
@@ -415,7 +418,7 @@ add("many players and quick closing", 15, function(_s)
     {
         _s.players = [];
         _s.step = 1; _s.frames = 0; _s.late = 0;
-        var _o = new FFmpegPlayerOptions(); _o.loop = true; _o.volume = 0.2;
+        var _o = ffmpeg_test_options(); _o.loop = true; _o.volume = global.ffmpeg_test_silent ? 0 : 0.2;
         repeat (4) array_push(_s.players, ffmpeg_player_open(ffmpeg_included_file("ffmpeg_test_h264.mp4"), _o, function(_e) { }));
         repeat (6) ffmpeg_player_close(ffmpeg_player_open(ffmpeg_included_file("ffmpeg_test_vp9_alpha.webm"), _o, method(_s, function(_e) { late++; })));
     }
@@ -436,7 +439,7 @@ add("player from a buffer", 10, function(_s)
     if (_s.step == 0)
     {
         _s.step = 1;
-        var _b = buffer_load("ffmpeg_test_av1.mkv"), _o = new FFmpegPlayerOptions();
+        var _b = buffer_load("ffmpeg_test_av1.mkv"), _o = ffmpeg_test_options();
         _o.autoplay = false; _o.start_time = 2.01; _o.audio = false;
         _s.player = ffmpeg_player_open_buffer(_b, _o, function(_e) { });
         buffer_delete(_b);
@@ -453,7 +456,7 @@ add("sound file", 10, function(_s)
     if (_s.step == 0)
     {
         _s.step = 1;
-        _s.player = ffmpeg_player_open(ffmpeg_included_file("ffmpeg_test_cover.mp3"), undefined, method(_s, function(_e) { if (_e.type == FFmpegPlayerEventType.Opened) result = _e.info; if (_e.type == FFmpegPlayerEventType.Error) back = _e.message; }));
+        _s.player = ffmpeg_player_open(ffmpeg_included_file("ffmpeg_test_cover.mp3"), ffmpeg_test_options(), method(_s, function(_e) { if (_e.type == FFmpegPlayerEventType.Opened) result = _e.info; if (_e.type == FFmpegPlayerEventType.Error) back = _e.message; }));
     }
     if (_s.back != undefined) { check(false, "sound file", _s.back); ffmpeg_player_close(_s.player); return true; }
     if (_s.result == undefined || ffmpeg_player_get_position(_s.player) < 0.5) return false;
@@ -469,11 +472,11 @@ add("URL", 30, function(_s)
         _s.step = 1; _s.error = ""; _s.bad = "";
         var _url = environment_get_variable("GMFFMPEG_TEST_URL");
         if (_url == "") { skip("URL: set GMFFMPEG_TEST_URL to an address of ffmpeg_test_h264.mp4"); return true; }
-        var _o = new FFmpegPlayerOptions();
+        var _o = ffmpeg_test_options();
         _o.autoplay = false; _o.start_time = 2.01;
         log("     " + _url);
         _s.player = ffmpeg_player_open(_url, _o, method(_s, function(_e) { if (_e.type == FFmpegPlayerEventType.Error) error = _e.message; }));
-        _s.other = ffmpeg_player_open(_url + ".not_there", undefined, method(_s, function(_e) { if (_e.type == FFmpegPlayerEventType.Error) bad = string(_e.error) + " " + _e.message; }));
+        _s.other = ffmpeg_player_open(_url + ".not_there", ffmpeg_test_options(), method(_s, function(_e) { if (_e.type == FFmpegPlayerEventType.Error) bad = string(_e.error) + " " + _e.message; }));
     }
     if (_s.error != "") { check(false, "URL", _s.error); ffmpeg_player_close(_s.player); ffmpeg_player_close(_s.other); return true; }
     var _f = ffmpeg_player_get_surface(_s.player);
@@ -493,7 +496,7 @@ if (_more != "")
         if (_s.step == 0)
         {
             _s.step = 1; _s.opened = undefined; _s.slow = 0; _s.sum = 0; _s.count = 0; _s.last = 0;
-            _s.player = ffmpeg_player_open(path, undefined, method(_s, function(_e) { if (_e.type == FFmpegPlayerEventType.Opened) opened = _e; if (_e.type == FFmpegPlayerEventType.Error) back = _e.message; }));
+            _s.player = ffmpeg_player_open(path, ffmpeg_test_options(), method(_s, function(_e) { if (_e.type == FFmpegPlayerEventType.Opened) opened = _e; if (_e.type == FFmpegPlayerEventType.Error) back = _e.message; }));
             if (_s.player < 0) _s.back = ffmpeg_last_error();
         }
         if (_s.back != undefined) { page.check(false, path, _s.back); ffmpeg_player_close(_s.player); return true; }
@@ -852,7 +855,7 @@ add("shutdown", 15, function(_s)
     if (_s.step == 0)
     {
         _s.step = 1; _s.frames = 0;
-        ffmpeg_player_open(ffmpeg_included_file("ffmpeg_test_h264.mp4"), undefined, function(_e) { });
+        ffmpeg_player_open(ffmpeg_included_file("ffmpeg_test_h264.mp4"), ffmpeg_test_options(), function(_e) { });
         var _o = new FFmpegRecorderOptions(); _o.realtime = false;
         _s.recorder = ffmpeg_recorder_start("gmffmpeg_autotest_open.webm", 320, 240, _o, function(_e) { });
     }

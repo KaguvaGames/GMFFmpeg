@@ -87,3 +87,11 @@ function ff_demo_make_sound(_seconds, _wave)
     for (var _i = 0; _i < _n; _i++) buffer_write(_buffer, buffer_s16, clamp(_wave(_i / _rate), -1, 1) * 32000);
     return { sound: audio_create_buffer_sound(_buffer, buffer_s16, _rate, 0, _n * 2, audio_mono), buffer: _buffer, bytes: _n * 2, sample_rate: _rate, channels: 1, duration: _seconds };
 }
+
+/// Player options for the autotest: on phones every player opens at volume 0 (global.ffmpeg_test_silent)
+function ffmpeg_test_options()
+{
+    var _o = new FFmpegPlayerOptions();
+    if (variable_global_exists("ffmpeg_test_silent") && global.ffmpeg_test_silent) _o.volume = 0;
+    return _o;
+}

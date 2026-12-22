@@ -18,8 +18,9 @@ There are two separate questions: the **copyright licence** of the code (easy to
 | nv-codec-headers (Windows, Linux) | MIT | headers only; NVIDIA's driver is loaded at run time |
 | miniaudio | public domain or MIT-0 | inside `GMFFmpeg` |
 
-FFmpeg has **one small change**, `tools/ffmpeg/patches/mediacodec_never_hang.patch` (2026-12-12, two files that only the
-Android libraries contain); on every other platform it is unmodified. It was configured without `--enable-gpl`, `--enable-nonfree` and `--enable-version3`. It holds
+FFmpeg has **two small changes**, both in `tools/ffmpeg/patches/` and both in files that only the Android libraries contain:
+`mediacodec_never_hang.patch` (2026-12-12) and `mediacodecenc_stride.patch` (2026-12-22, the phone encoder's row width).
+On every other platform it is unmodified. It was configured without `--enable-gpl`, `--enable-nonfree` and `--enable-version3`. It holds
 no x264, x265, FDK-AAC or any other GPL or non-free code. `ffmpeg_get_license()` returns FFmpeg's own answer
 ("LGPL version 2.1 or later") and `ffmpeg_get_configuration()` the exact configure line; the autotest checks both.
 
@@ -38,7 +39,7 @@ Your game's own code and assets stay yours and closed. The LGPL asks for this:
 3. **Offer FFmpeg's source code**, the exact version these libraries were built from. Put these on your own web space
    and name the address in the notice, for as long as you distribute the game:
    - the archives `tools/ffmpeg/fetch_sources.sh` downloads (versions and checksums: `versions.sh`, `SHA256SUMS`);
-   - this repository's `tools/ffmpeg/` folder, which holds the build scripts, the configure flags and the patch for Android.
+   - this repository's `tools/ffmpeg/` folder, which holds the build scripts, the configure flags and the patches for Android.
 
    Linking to ffmpeg.org alone is not the same thing: the duty to provide the source is yours, not theirs.
 

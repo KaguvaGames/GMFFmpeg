@@ -126,8 +126,8 @@ Sizes are FFmpeg plus GMFFmpeg for one architecture (macOS: both); "zipped" is a
 |---|---|---|---|
 | Windows x64 | 18.3 MB | 7 MB | Autotest: **490 passed**, 0 failed, 2 skipped (Windows 10, GTX 1050); the web address test, skipped here, passed the day before. Recording the whole game sound needs a newer Windows and was not tested |
 | macOS (Intel + Apple) | 30.5 MB | 12.4 MB | Autotest: **490 passed**, 0 failed, 1 skipped (Apple M1); the web address test, skipped here, passed the day before. The Intel half is built, not run |
-| iOS | about 13 MB | about 6 MB | Simulator (iOS 27, arm64): 481 passed, 3 failed, 1 skipped with the build of 2026-12-11 (the latest one is built, not run); the 3 need a higher frame rate than the simulator reaches. Never run on an iPhone or iPad |
-| Android arm64 / armv7 / x86_64 | 13.7 / 10.2 / 18.2 MB | 6.1 / 5.3 / 6.7 MB | Android 15 emulator (arm64): autotest **466 passed**, 0 failed, 1 skipped (web address). Never run on a real phone; the armv7 and x86_64 libraries are built, not run |
+| iOS | about 13 MB | about 6 MB | Real iPhone 13: autotest **487 passed**, 0 failed (2026-12-22). Simulator (iOS 27, arm64): 481 passed, 3 failed, 1 skipped with an older build; the 3 need a higher frame rate than the simulator reaches |
+| Android arm64 / armv7 / x86_64 | 13.7 / 10.2 / 18.2 MB | 6.1 / 5.3 / 6.7 MB | Real Pixel 9 (its own Exynos encoders): autotest **466 passed**, 0 failed, 1 skipped (web address) (2026-12-22). Android 15 emulator (arm64): the same 466/0/1. The armv7 and x86_64 libraries are built, not run |
 | Linux x64 (glibc 2.28) | 17.0 MB | 6.6 MB | Ubuntu 24.04 in a virtual machine: best run 426 passed, 2 failed, 0 skipped; with the latest build 425 passed, 3 failed. Every check passed in at least one run, but no run passed them all: they need pictures often, and the machine drew only 1 to 2 frames a second. NVIDIA decoding and recording not tested |
 | HTML5 | nothing | - | Every call answers "not supported" (checked in Edge) |
 
@@ -148,6 +148,9 @@ the APK otherwise, and a device may then pick one that GameMaker's own library i
 
 - **iOS 27 and Xcode 27:** an app made by GameMaker 2024.14 and linked with the iOS 27 SDK stops at start on iOS 27,
   in UIKit's check for UIScene support, which that runtime lacks. `tools/mac/ios_sim.sh` works around it for the simulator only.
+- **Android GPU recording:** FFmpeg 8.1 copied pictures into the phone's encoder as if each row were exactly the picture's
+  width; phone encoders that want wider rows (the Pixel 9's) recorded skewed pictures. `tools/ffmpeg/patches/mediacodecenc_stride.patch`
+  fixes it in the Android libraries.
 - **Android GPU decoding** falls back to the CPU after 3 seconds if the device's decoder never answers (the emulator's
   H.264 decoder does not). Until then the player shows no picture.
 - **HTTPS** works on Windows, macOS and iOS. On Android and Linux only `http://` does: download the file with
