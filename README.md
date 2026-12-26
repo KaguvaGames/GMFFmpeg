@@ -13,6 +13,19 @@ what to credit and ship, and the patent position of H.264, HEVC and AAC.
 
 When you only need to play an MP4 in the simplest way, GameMaker's own `video_open` adds no files to your game.
 
+## When to use it
+
+**A good choice for:**
+
+- Videos in many formats (MKV, WebM, MOV, GIF), with exact seeking, speed changes and transparency.
+- Tools that record any surface with sound to a file, frame by frame if needed, or read covers and thumbnails.
+
+**Better with something else:**
+
+- Playing one MP4 in the simplest way: GameMaker's own video_open adds no files to your game.
+- Short clips of gameplay to share: GMGameplayClips is smaller, keeps the last seconds and also works in browsers.
+- Web games: it does nothing there. Commercial games should also read its notes on H.264, HEVC and AAC patents.
+
 ## Quick start
 
 Copy the extension `GMFFmpeg`, the scripts `GMFFmpeg_API` and `GMFFmpeg_Tools`, the shaders `shd_ffmpeg_yuv` and
