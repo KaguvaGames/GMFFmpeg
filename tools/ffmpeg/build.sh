@@ -29,7 +29,7 @@ slice() {
 
   if [ ! -f "$P/lib/libopus.a" ]; then
     rm -rf "$B/opus"; mkdir "$B/opus"; pushd "$B/opus" >/dev/null
-    CC="$CC" AR="$AR" RANLIB="$RANLIB" NM="$NM" CFLAGS="-O2 -fPIC $CFLAGS_X" LDFLAGS="$LDFLAGS_X" run opus-conf "$SRC/opus/configure" --host="$HOST" --prefix="$P" --disable-shared --enable-static --disable-doc --disable-extra-programs ${OPUS_X:-}
+    CC="$CC" AR="$AR" RANLIB="$RANLIB" NM="$NM" CFLAGS="-O2 -fPIC -ffile-prefix-map=$SRC=src $CFLAGS_X" LDFLAGS="$LDFLAGS_X" run opus-conf "$SRC/opus/configure" --host="$HOST" --prefix="$P" --disable-shared --enable-static --disable-doc --disable-extra-programs ${OPUS_X:-}
     run opus make $J install; popd >/dev/null
   fi
   if [ ! -f "$P/lib/libvpx.a" ]; then
